@@ -222,8 +222,11 @@ _items = [
             xrdPath: "apis/upbound/controlplane/definition.yaml"
             timeoutSeconds: 60
             validate: False
+            # The render engine (up >= v0.49.0) finds observed resources by name,
+            # so each one needs a metadata.name or it is silently ignored.
             observedResources: [
                 iamv1alpha1.Token{
+                    metadata.name = "caas-mcp-robot-token"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "mcp-robot-token"
                     }
@@ -257,6 +260,7 @@ _items = [
                     }
                 }
                 iamv1alpha1.Team{
+                    metadata.name = "caas-mcp-team"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "mcp-team"
                         "crossplane.io/external-name": "team-external-id-456"

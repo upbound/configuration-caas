@@ -106,6 +106,7 @@ _items = [
                 }
                 iamv1alpha1.Token{
                     metadata = {
+                        name = "caas-robot-token"
                         labels = {
                             "crossplane.io/composite" = "caas"
                         }
@@ -134,6 +135,7 @@ _items = [
                 }
                 iamv1alpha1.Team{
                     metadata = {
+                        name = "caas-team"
                         labels = {
                             "crossplane.io/composite" = "caas"
                         }
@@ -226,7 +228,7 @@ _items = [
             # so each one needs a metadata.name or it is silently ignored.
             observedResources: [
                 iamv1alpha1.Token{
-                    metadata.name = "caas-mcp-robot-token"
+                    metadata.name = "caas-robot-token"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "mcp-robot-token"
                     }
@@ -260,7 +262,7 @@ _items = [
                     }
                 }
                 iamv1alpha1.Team{
-                    metadata.name = "caas-mcp-team"
+                    metadata.name = "caas-team"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "mcp-team"
                         "crossplane.io/external-name": "team-external-id-456"

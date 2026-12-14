@@ -324,8 +324,11 @@ _items = [
                     }
                 }
             ]
+            # The render engine (up >= v0.49.0) finds observed resources by name,
+            # so each one needs a metadata.name or it is silently ignored.
             observedResources: [
                 platformawsv1alpha1.XNetwork{
+                    metadata.name = "caas-aws-flux-xnetworkaws"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "XNetworkAWS"
                     }
@@ -350,6 +353,7 @@ _items = [
                     }
                 }
                 platformawsv1alpha1.XEKS{
+                    metadata.name = "caas-aws-flux-xeks"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "XEKS"
                     }
@@ -382,6 +386,7 @@ _items = [
                     }
                 }
                 platformawsv1alpha1.XAWSLBController{
+                    metadata.name = "caas-aws-flux-xawslbcontroller"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "XAWSLBController"
                     }

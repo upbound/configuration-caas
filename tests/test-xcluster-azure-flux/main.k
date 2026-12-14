@@ -207,8 +207,11 @@ _items = [
                     }
                 }
             ]
+            # The render engine (up >= v0.49.0) finds observed resources by name,
+            # so each one needs a metadata.name or it is silently ignored.
             observedResources: [
                 azurev1alpha1.XAKS{
+                    metadata.name = "caas-azure-flux-xaks"
                     metadata.annotations = {
                         "crossplane.io/composition-resource-name": "XAKS"
                     }

@@ -207,8 +207,11 @@ _items = [
             ]
             observedResources: [
                 azurev1alpha1.XAKS{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "XAKS"
+                    metadata = {
+                        name = "caas-azure-argocd-xaks"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "XAKS"
+                        }
                     }
                     spec = {
                         parameters = {

@@ -224,8 +224,11 @@ _items = [
             validate: False
             observedResources: [
                 iamv1alpha1.Token{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "mcp-robot-token"
+                    metadata = {
+                        name = "caas-mcp-robot-token"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "mcp-robot-token"
+                        }
                     }
                     spec = {
                         forProvider = {
@@ -257,9 +260,12 @@ _items = [
                     }
                 }
                 iamv1alpha1.Team{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "mcp-team"
-                        "crossplane.io/external-name": "team-external-id-456"
+                    metadata = {
+                        name = "caas-mcp-team"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "mcp-team"
+                            "crossplane.io/external-name" = "team-external-id-456"
+                        }
                     }
                     spec = {
                         forProvider = {

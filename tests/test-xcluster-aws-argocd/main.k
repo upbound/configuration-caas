@@ -324,8 +324,11 @@ _items = [
             ]
             observedResources: [
                 platformawsv1alpha1.XNetwork{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "XNetworkAWS"
+                    metadata = {
+                        name = "caas-aws-argocd-xnetworkaws"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "XNetworkAWS"
+                        }
                     }
                     spec = {
                         parameters = {
@@ -348,8 +351,11 @@ _items = [
                     }
                 }
                 platformawsv1alpha1.XEKS{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "XEKS"
+                    metadata = {
+                        name = "caas-aws-argocd-xeks"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "XEKS"
+                        }
                     }
                     spec = {
                         parameters = {
@@ -380,8 +386,11 @@ _items = [
                     }
                 }
                 platformawsv1alpha1.XAWSLBController{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "XAWSLBController"
+                    metadata = {
+                        name = "caas-aws-argocd-xawslbcontroller"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "XAWSLBController"
+                        }
                     }
                     spec = {
                         parameters = {

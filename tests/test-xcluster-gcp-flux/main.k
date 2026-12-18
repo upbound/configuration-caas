@@ -208,8 +208,11 @@ _items = [
             ]
             observedResources: [
                 gcpv1alpha1.XGKE{
-                    metadata.annotations = {
-                        "crossplane.io/composition-resource-name": "XGKE"
+                    metadata = {
+                        name = "caas-gcp-flux-xgke"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "XGKE"
+                        }
                     }
                     spec = {
                         parameters = {

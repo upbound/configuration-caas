@@ -135,7 +135,7 @@ upboundProviderConfig = lambda config: UpboundProviderConfigInput -> any {
    Creates a complete Kubernetes provider configuration bundle for Upbound Spaces, including:
    1. A Kubernetes Object to store the kubeconfig secret
    2. A ProviderConfig that references the kubeconfig secret
-   3. A Usage resource to establish dependency between the secret and provider config
+   3. A ClusterUsage to establish dependency between the secret and provider config
 
    Returns a list of these three resources properly configured for the specified scope.
    """
@@ -198,8 +198,8 @@ upboundProviderConfig = lambda config: UpboundProviderConfigInput -> any {
         }
 
         {
-            apiVersion = "apiextensions.crossplane.io/v1alpha1"
-            kind = "Usage"
+            apiVersion = "protection.crossplane.io/v1beta1"
+            kind = "ClusterUsage"
             metadata = utils._metadata("{}Usage".format(resourceName(config.group, config.ctp))) | {
                 name = "{}-kubeconfig".format(configName(config.group, config.ctp, config.prefix))
             }

@@ -22,9 +22,9 @@ This platform uses **Upbound DevEx** with:
 
 This reference platform provides three specialized APIs:
 
-### XCluster - Multi-Cloud Kubernetes Clusters
+### Cluster - Multi-Cloud Kubernetes Clusters
 
-The [XCluster](apis/definition.yaml) API provisions fully configured Kubernetes clusters across AWS (EKS), Azure (AKS), and GCP (GKE), incorporating XRs from these configurations:
+The [Cluster](apis/definition.yaml) API (namespaced, Crossplane v2) provisions fully configured Kubernetes clusters across AWS (EKS), Azure (AKS), and GCP (GKE), incorporating XRs from these configurations:
 
 * [upbound-configuration-aws-network](https://github.com/upbound/configuration-aws-network)
 * [upbound-configuration-aws-eks](https://github.com/upbound/configuration-aws-eks)
@@ -35,7 +35,10 @@ The [XCluster](apis/definition.yaml) API provisions fully configured Kubernetes 
 * [upbound-configuration-gcp-gke](https://github.com/upbound/configuration-gcp-gke)
 * [upbound-configuration-observability-oss](https://github.com/upbound/configuration-observability-oss)
 * [upbound-configuration-gitops-flux](https://github.com/upbound/configuration-gitops-flux)
-* [upbound-configuration-gitops-argocd](https://github.com/upbound/configuration-gitops-argocd)
+
+Argo CD is composed directly, with the chart values of
+[upbound-configuration-gitops-argocd](https://github.com/upbound/configuration-gitops-argocd)
+v1.1.0: that configuration still requires provider-helm and provider-kubernetes v0.
 
 ### XControlPlane - Upbound Managed Control Planes
 
@@ -45,9 +48,9 @@ The [XControlPlane](apis/upbound/controlplane/definition.yaml) API provisions Up
 - Group-level namespace access configuration
 - Connection secret with kubeconfig and token
 
-### XConnector - MCP Connector
+### Connector - MCP Connector
 
-The [XConnector](apis/upbound/mcp-connector/definition.yaml) API installs mcp-connector helm chart to connect spoke clusters to Upbound MCPs with:
+The [Connector](apis/upbound/mcp-connector/definition.yaml) API (namespaced, Crossplane v2) installs mcp-connector helm chart to connect spoke clusters to Upbound MCPs with:
 - Automatic token reference from XControlPlane
 - Configurable connector version
 - Namespace and cluster identification
@@ -57,10 +60,10 @@ The [XConnector](apis/upbound/mcp-connector/definition.yaml) API installs mcp-co
 ```mermaid
 graph LR;
     subgraph Configuration["Configuration: upbound/configuration-caas"]
-        XRD1["XRD: XCluster"]
+        XRD1["XRD: Cluster"]
         XRD2["XRD: XControlPlane"]
-        XRD3["XRD: XConnector"]
-        Composition1["XEKS/XAKS/XGKE,<br/>XNetwork,<br/>XAWSLBController,<br/>XFlux/XArgo, XOss"]
+        XRD3["XRD: Connector"]
+        Composition1["EKS/AKS/GKE,<br/>Network,<br/>AWSLBController,<br/>Flux/Argo CD, Oss"]
         Composition2["Robot, Team, Token,<br/>ControlPlane,<br/>ObjectRoleBinding"]
         Composition3["Helm Release:<br/>mcp-connector"]
 
@@ -97,8 +100,8 @@ style Helm.MRs color:#000,fill:#81CABB,stroke:#000,stroke-width:2px
 graph TD;
     subgraph Configuration["Configuration: upbound/configuration-caas"]
         XRD2["XRD: XControlPlane"]
-        XRD1["XRD: XCluster"]
-        XRD3["XRD: XConnector"]
+        XRD1["XRD: Cluster"]
+        XRD3["XRD: Connector"]
     end
 
     XRD2 -->|"1. Creates MCP + Token<br/>(connection secret)"| Secret["Connection Secret<br/>kubeconfig + token"]
@@ -143,7 +146,7 @@ up project build
 up test run tests/*
 
 # Render compositions with examples
-up composition render apis/definition.yaml apis/composition.yaml examples/cluster-aws-flux.yaml
+up composition render apis/definition.yaml apis/composition.yaml examples/flux/aws-cluster.yaml
 ```
 
 ## Using the Platform
@@ -154,13 +157,13 @@ Once installed, you can create platform resources using the provided examples:
 
 ```console
 # Create an AWS EKS cluster with Flux GitOps
-kubectl apply -f examples/cluster-aws-flux.yaml
+kubectl apply -f examples/flux/aws-cluster.yaml
 
 # Create an Azure AKS cluster with ArgoCD
-kubectl apply -f examples/cluster-azure-argocd.yaml
+kubectl apply -f examples/argocd/azure-cluster.yaml
 
 # Create a GCP GKE cluster with Flux
-kubectl apply -f examples/cluster-gcp-flux.yaml
+kubectl apply -f examples/flux/gcp-cluster.yaml
 ```
 
 ### Creating an Upbound Managed Control Plane
@@ -183,19 +186,20 @@ kubectl apply -f examples/upbound-controlplane.yaml
 # Install mcp-connector to connect a cluster to the MCP
 kubectl apply -f examples/upbound-mcp-connector.yaml
 
-# The connector uses the token from the XControlPlane's connection secret
+# The connector uses the token from the XControlPlane's connection secret,
+# which must be in the Connector's namespace
 ```
 
 Monitor deployment status:
 
 ```console
-kubectl get claim,composite,managed
+kubectl get composite,managed -A
 ```
 
 You can also use the Crossplane CLI for detailed status:
 
 ```console
-crossplane beta trace cluster.caas.upbound.io/my-cluster
+crossplane beta trace cluster.caas.upbound.io/my-cluster -n default
 crossplane beta trace xcontrolplanes.mcp.caas.upbound.io/my-mcp
 ```
 
@@ -212,8 +216,9 @@ up test run tests/test-xcluster-aws-flux
 
 # Run end-to-end tests (requires cloud credentials)
 up test run tests/e2etest-xcluster-aws --e2e
+up test run tests/e2etest-xcluster-gcp --e2e
 up test run tests/e2etest-xcontrolplane --e2e
-up test run tests/e2etest-xconnector --e2e
+up test run tests/e2etest-xconnector --e2e  # also covers the Azure Cluster
 ```
 
 ### Building and Publishing
@@ -276,15 +281,22 @@ This reference platform includes several key features:
 
 ### Cluster API
 
-- [`Cluster.caas.upbound.io`](apis/definition.yaml) - Provision/Manage EKS, AKS, or GKE clusters
+- [`Cluster.caas.upbound.io`](apis/definition.yaml) - Provision/Manage EKS, AKS, or GKE clusters (namespaced)
 
 **Parameters:**
 - `cloud`: Cloud provider (aws, azure, gcp)
+- `id`: Name of the cluster's resources, its helm/kubernetes ProviderConfigs among them
 - `region`: Deployment region
-- `version`: Kubernetes version
+- `version`: Kubernetes version (EKS 1.31-1.35, AKS 1.32-1.35, GKE latest or 1.32-1.35)
+- `providerConfigName`: The cloud ProviderConfig (`aws.m.upbound.io`, `azure.m.upbound.io`, `gcp.m.upbound.io`) in the Cluster's namespace
+- `deletionPolicy`: `Delete` (default) or `Orphan` (composed resources get no `Delete` management policy)
 - `nodes`: Node pool configuration (count, instanceType)
 - `gitops`: GitOps configuration (operator, git repository)
 - `operators`: Operator versions (flux, argocd, prometheus)
+
+**Status:**
+- `providerConfigName`: The namespaced helm and kubernetes ProviderConfigs that reach the cluster
+- `kubeconfigSecretRef`: The Secret in the Cluster's namespace that holds the kubeconfig
 
 ### ControlPlane API
 
@@ -303,14 +315,36 @@ This reference platform includes several key features:
 
 ### Connector API
 
-- [`Connector.mcp.caas.upbound.io`](apis/upbound/mcp-connector/definition.yaml) - Provision/Manage MCP Connectors
+- [`Connector.mcp.caas.upbound.io`](apis/upbound/mcp-connector/definition.yaml) - Provision/Manage MCP Connectors (namespaced)
 
 **Parameters:**
 - `organizationName`: Upbound organization name
 - `controlPlaneName`: MCP name to connect to
 - `version`: mcp-connector version
-- `providerConfigName`: Provider-helm ProviderConfig name (cluster's provider config)
-- `tokenSecretRef`: Reference to XControlPlane's connection secret
+- `providerConfigName`: The cluster's `helm.m.crossplane.io` ProviderConfig in the Connector's namespace (a Cluster's `status.providerConfigName`)
+- `tokenSecretRef`: The Secret with the robot token (the XControlPlane's connection secret), in the Connector's namespace
+
+## Upgrading from v0 (Crossplane v1)
+
+This version requires Crossplane v2 and builds on the v2+ lines of the cluster,
+network, GitOps and observability configurations, which compose namespaced XRs
+(`EKS`, `AKS`, `GKE`, `Network`, `Flux`, `Oss`, ...) instead of `XEKS`, `XAKS`, ...
+It changes caas's APIs:
+
+- `XCluster` (cluster-scoped, claim `Cluster`) is now the namespaced XR `Cluster`
+  (`caas.upbound.io/v1alpha1`, same parameters). It writes no connection secret:
+  `status.kubeconfigSecretRef` names the kubeconfig Secret in its namespace.
+- `XConnector` (claim `Connector`) is now the namespaced XR `Connector`.
+  `tokenSecretRef.namespace` is gone: the token Secret must be in the
+  Connector's namespace.
+- The cloud ProviderConfigs are namespaced (`aws.m.upbound.io`, `azure.m.upbound.io`,
+  `gcp.m.upbound.io`) and must be in the Cluster's namespace.
+- `XControlPlane` is unchanged.
+
+Existing XClusters and XConnectors don't carry over: their composed resources
+change kind, so Crossplane would replace (delete and recreate) them. Create new
+Clusters instead. To keep an old cluster's cloud resources, set its
+`deletionPolicy: Orphan` before you remove it.
 
 ## Migration to DevEx
 
@@ -323,12 +357,12 @@ This configuration has been migrated to **Upbound DevEx v2alpha1** with embedded
 - Group-level ProviderConfig setup
 - Connection secret with kubeconfig and token
 
-✅ **XConnector** - Fully migrated with embedded KCL function
+✅ **Connector** - Fully migrated with embedded KCL function
 - Helm Release for mcp-connector
 - Token reference from XControlPlane
 - Configurable version and namespace
 
-✅ **XCluster** - Fully migrated with embedded KCL function
+✅ **Cluster** - Fully migrated with embedded KCL function
 - Multi-cloud cluster provisioning (AWS/Azure/GCP)
 - Network, cluster, and add-on composition
 - GitOps and observability integration

@@ -1,4 +1,4 @@
-import models.io.crossplane.helm.v1beta1 as helmv1beta1
+import models.io.crossplane.helmm.v1beta1 as helmv1beta1
 
 oxr = option("params").oxr
 _ocds = option("params").ocds
@@ -14,6 +14,8 @@ version = oxr.spec.parameters.version
 organizationName = oxr.spec.parameters.organizationName
 controlPlaneName = oxr.spec.parameters.controlPlaneName
 tokenSecretRef = oxr.spec.parameters.tokenSecretRef
+# Namespaced managed resources have no deletionPolicy: Orphan drops Delete.
+managementPolicies = ["Create", "Observe", "Update", "LateInitialize"] if deletionPolicy == "Orphan" else ["*"]
 # Use XR name for namespace
 clusterName = oxr.metadata.name
 
@@ -21,7 +23,6 @@ clusterName = oxr.metadata.name
 chartUrl = "https://charts.upbound.io/beta/mcp-connector-{}.tgz".format(version)
 imageTag = "v{}".format(version)
 tokenSecretName = tokenSecretRef.name
-tokenSecretNamespace = tokenSecretRef.namespace
 
 _items = [
     helmv1beta1.Release{
@@ -30,8 +31,9 @@ _items = [
             annotations: oxr.metadata?.annotations
         }
         spec: {
-            deletionPolicy: deletionPolicy
+            managementPolicies: managementPolicies
             providerConfigRef: {
+                kind: "ProviderConfig"
                 name: providerConfigName
             }
             forProvider: {
@@ -46,7 +48,6 @@ _items = [
                     valueFrom: {
                         secretKeyRef: {
                             key: "token"
-                            namespace: tokenSecretNamespace
                             name: tokenSecretName
                             optional: False
                         }

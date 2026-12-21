@@ -1,12 +1,11 @@
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
-  name: xconnectors.mcp.caas.upbound.io
+  name: connectors.mcp.caas.upbound.io
 spec:
-  writeConnectionSecretsToNamespace: upbound-system
   compositeTypeRef:
     apiVersion: mcp.caas.upbound.io/v1alpha1
-    kind: XConnector
+    kind: Connector
   mode: Pipeline
   pipeline:
   - step: xconnector

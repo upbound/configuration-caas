@@ -1,228 +1,304 @@
 import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
-import models.io.upbound.caas.v1alpha1 as caasv1alpha1
-import models.io.upbound.platform.gcp.v1alpha1 as gcpv1alpha1
+import models.io.upbound.platform.gcp.v1alpha1 as platformgcpv1alpha1
 import models.io.upbound.platform.observe.v1alpha1 as observev1alpha1
-import models.io.upbound.platform.gitops.v1alpha1 as gitopsv1alpha1
-import models.io.crossplane.apiextensions.v1alpha1 as crossplaneapiextensionsv1alpha1
+import models.io.crossplane.helmm.v1beta1 as helmmv1beta1
+import models.io.crossplane.kubernetesm.v1alpha1 as kubernetesmv1alpha1
+import models.io.crossplane.protection.v1beta1 as protectionv1beta1
 
+# Every component exists and is ready: the Cluster composes all of them and
+# the Usages that order their deletion.
 _items = [
-    metav1alpha1.CompositionTest {
-        metadata.name: "test-cluster-gcp-argocd"
+    metav1alpha1.CompositionTest{
+        metadata.name: "test-xcluster-gcp-argocd"
         spec = {
             assertResources: [
-                caasv1alpha1.XCluster{
+                {
+                    apiVersion = "caas.upbound.io/v1alpha1"
+                    kind = "Cluster"
                     metadata = {
                         name = "caas-gcp-argocd"
+                        namespace = "default"
                     }
-                    spec = {
-                        parameters = {
-                            cloud = "gcp"
-                            id = "caas-gcp-argocd"
-                            region = "us-central1"
-                            version = "1.31"
-                            deletionPolicy = "Delete"
-                            providerConfigName = "default"
-                            nodes = {
-                                count = 3
-                                instanceType = "n1-standard-1"
-                            }
-                            gitops = {
-                                operator = "argocd"
-                                git = {
-                                    url = "https://github.com/upbound/configuration-caas.git"
-                                    path = "configuration/infrastructure.yaml"
-                                    ref = {
-                                        name = "refs/heads/main"
-                                    }
-                                }
-                                ingressUrl = "https://argocd.example.com"
-                            }
-                            operators = {
-                                prometheus = {
-                                    version = "67.4.0"
-                                }
-                                argocd = {
-                                    version = "7.7.7"
-                                }
-                            }
-                        }
-                        writeConnectionSecretToRef = {
-                            name = "caas-gcp-argocd-kubeconfig"
-                            namespace = "upbound-system"
+                    spec.parameters = {
+                        cloud = "gcp"
+                        id = "caas-gcp-argocd"
+                        deletionPolicy = "Delete"
+                    }
+                    status = {
+                        providerConfigName = "caas-gcp-argocd"
+                        kubeconfigSecretRef = {
+                            name = "caas-gcp-argocd-gkecluster"
+                            key = "kubeconfig"
                         }
                     }
                 }
-                gcpv1alpha1.XNetwork{
+                platformgcpv1alpha1.Network{
+                    metadata = {
+                        name = "caas-gcp-argocd-network"
+                        labels = {
+                            "crossplane.io/composite" = "caas-gcp-argocd"
+                        }
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "Network"
+                        }
+                    }
+                    spec.parameters = {
+                        id = "caas-gcp-argocd"
+                        region = "us-central1"
+                        managementPolicies = ["*"]
+                        providerConfigName = "default"
+                    }
+                }
+                platformgcpv1alpha1.GKE{
+                    metadata = {
+                        name = "caas-gcp-argocd-gke"
+                        labels = {
+                            "crossplane.io/composite" = "caas-gcp-argocd"
+                        }
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "GKE"
+                        }
+                    }
+                    spec.parameters = {
+                        id = "caas-gcp-argocd"
+                        region = "us-central1"
+                        managementPolicies = ["*"]
+                        providerConfigName = "default"
+                        version = "1.34"
+                        nodes = {
+                            count = 3
+                            instanceType = "n1-standard-4"
+                        }
+                    }
+                }
+                observev1alpha1.Oss{
+                    metadata = {
+                        name = "caas-gcp-argocd-oss"
+                        labels = {
+                            "crossplane.io/composite" = "caas-gcp-argocd"
+                        }
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "Oss"
+                        }
+                    }
+                    spec.parameters = {
+                        id = "caas-gcp-argocd"
+                        managementPolicies = ["*"]
+                        operators.prometheus.version = "67.4.0"
+                    }
+                }
+                helmmv1beta1.Release{
                     metadata = {
                         labels = {
                             "crossplane.io/composite" = "caas-gcp-argocd"
                         }
                         annotations = {
-                            "crossplane.io/composition-resource-name" = "XNetworkGCP"
+                            "crossplane.io/composition-resource-name" = "argocdRelease"
+                            "crossplane.io/external-name" = "argocd"
                         }
                     }
                     spec = {
-                        parameters = {
-                            id = "caas-gcp-argocd"
-                            region = "us-central1"
-                            deletionPolicy = "Delete"
-                            providerConfigName = "default"
+                        managementPolicies = ["*"]
+                        providerConfigRef = {
+                            kind = "ProviderConfig"
+                            name = "caas-gcp-argocd"
                         }
-                    }
-                }
-                gcpv1alpha1.XGKE{
-                    metadata = {
-                        labels = {
-                            "crossplane.io/composite" = "caas-gcp-argocd"
-                            "xgke.gcp.platform.upbound.io/cluster-id" = "caas-gcp-argocd"
-                        }
-                        annotations = {
-                            "crossplane.io/external-name" = "caas-gcp-argocd"
-                            "crossplane.io/composition-resource-name" = "XGKE"
-                        }
-                    }
-                    spec = {
-                        parameters = {
-                            id = "caas-gcp-argocd"
-                            region = "us-central1"
-                            deletionPolicy = "Delete"
-                            providerConfigName = "default"
-                            version = "1.31"
-                            nodes = {
-                                count = 3
-                                instanceType = "n1-standard-1"
+                        forProvider = {
+                            chart = {
+                                name = "argo-cd"
+                                repository = "https://argoproj.github.io/argo-helm"
+                                version = "7.7.7"
+                            }
+                            namespace = "argocd"
+                            values = {
+                                "redis-ha" = {
+                                    enabled = True
+                                }
+                                server.url = "argocd.example.com"
+                                global.domain = "argocd.example.com"
                             }
                         }
-                        writeConnectionSecretToRef = {
-                            name = "caas-gcp-argocd-gke"
-                            namespace = "upbound-system"
-                        }
                     }
                 }
-                crossplaneapiextensionsv1alpha1.Usage{
+                kubernetesmv1alpha1.Object{
                     metadata = {
                         labels = {
                             "crossplane.io/composite" = "caas-gcp-argocd"
                         }
                         annotations = {
-                            "crossplane.io/composition-resource-name" = "usageXGkeByXOss"
+                            "crossplane.io/composition-resource-name" = "argocdApplicationSet"
                         }
                     }
                     spec = {
+                        managementPolicies = ["*"]
+                        providerConfigRef = {
+                            kind = "ProviderConfig"
+                            name = "caas-gcp-argocd"
+                        }
+                        forProvider.manifest = {
+                            apiVersion = "argoproj.io/v1alpha1"
+                            kind = "ApplicationSet"
+                            metadata = {
+                                name = "caas-gcp-argocd"
+                                namespace = "argocd"
+                            }
+                            spec.generators = [
+                                {
+                                    matrix.generators = [
+                                        {
+                                            git = {
+                                                repoURL = "https://github.com/upbound/configuration-gitops-argocd.git"
+                                                revision = "main"
+                                                files = [{path = "tests/fixtures/argo-sync/components.yaml"}]
+                                            }
+                                        }
+                                        {
+                                            list = {
+                                                elements = []
+                                                elementsYaml = "{{ .key.components | toJson }}"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }
+                protectionv1beta1.Usage{
+                    metadata = {
+                        name = "caas-gcp-argocd-network-by-kubernetescluster"
+                        labels = {
+                            "crossplane.io/composite" = "caas-gcp-argocd"
+                        }
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "usageNetworkByKubernetesCluster"
+                        }
+                    }
+                    spec = {
+                        replayDeletion = True
                         of = {
                             apiVersion = "gcp.platform.upbound.io/v1alpha1"
-                            kind = "XGKE"
-                            resourceSelector = {
-                                matchControllerRef = True
-                            }
+                            kind = "Network"
+                            resourceSelector.matchControllerRef = True
+                        }
+                        by = {
+                            apiVersion = "container.gcp.m.upbound.io/v1beta1"
+                            kind = "Cluster"
+                            resourceSelector.matchLabels = {"crossplane.io/composite" = "caas-gcp-argocd"}
+                        }
+                    }
+                }
+                protectionv1beta1.Usage{
+                    metadata = {
+                        name = "caas-gcp-argocd-gke-by-oss"
+                        labels = {
+                            "crossplane.io/composite" = "caas-gcp-argocd"
+                        }
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "usageGKEByOss"
+                        }
+                    }
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "gcp.platform.upbound.io/v1alpha1"
+                            kind = "GKE"
+                            resourceSelector.matchControllerRef = True
                         }
                         by = {
                             apiVersion = "observe.platform.upbound.io/v1alpha1"
-                            kind = "XOss"
-                            resourceSelector = {
-                                matchControllerRef = True
-                            }
+                            kind = "Oss"
+                            resourceSelector.matchControllerRef = True
                         }
                     }
                 }
-                observev1alpha1.XOss{
+                protectionv1beta1.Usage{
                     metadata = {
+                        name = "caas-gcp-argocd-gke-by-argocdrelease"
                         labels = {
                             "crossplane.io/composite" = "caas-gcp-argocd"
                         }
                         annotations = {
-                            "crossplane.io/composition-resource-name" = "XOss"
+                            "crossplane.io/composition-resource-name" = "usageGKEByArgocdRelease"
                         }
                     }
                     spec = {
-                        parameters = {
-                            deletionPolicy = "Delete"
-                            id = "caas-gcp-argocd"
-                            operators = {
-                                prometheus = {
-                                    version = "67.4.0"
-                                }
-                            }
-                        }
-                    }
-                }
-                gitopsv1alpha1.XArgo{
-                    metadata = {
-                        labels = {
-                            "crossplane.io/composite" = "caas-gcp-argocd"
-                        }
-                        annotations = {
-                            "crossplane.io/composition-resource-name" = "XArgo"
-                        }
-                    }
-                    spec = {
-                        parameters = {
-                            deletionPolicy = "Delete"
-                            ingressUrl = "https://argocd.example.com"
-                            providerConfigName = "caas-gcp-argocd"
-                            operators = {
-                                argocd = {
-                                    version = "7.7.7"
-                                }
-                            }
-                            source = {
-                                git = {
-                                    url = "https://github.com/upbound/configuration-caas.git"
-                                    path = "configuration/infrastructure.yaml"
-                                    ref = {
-                                        name = "refs/heads/main"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                crossplaneapiextensionsv1alpha1.Usage{
-                    metadata = {
-                        labels = {
-                            "crossplane.io/composite" = "caas-gcp-argocd"
-                        }
-                        annotations = {
-                            "crossplane.io/composition-resource-name" = "usageXGkeByXArgo"
-                        }
-                    }
-                    spec = {
+                        replayDeletion = True
                         of = {
                             apiVersion = "gcp.platform.upbound.io/v1alpha1"
-                            kind = "XGKE"
-                            resourceSelector = {
-                                matchControllerRef = True
-                            }
+                            kind = "GKE"
+                            resourceSelector.matchControllerRef = True
                         }
                         by = {
-                            apiVersion = "gitops.platform.upbound.io/v1alpha1"
-                            kind = "XArgo"
-                            resourceSelector = {
-                                matchControllerRef = True
-                            }
+                            apiVersion = "helm.m.crossplane.io/v1beta1"
+                            kind = "Release"
+                            resourceSelector.matchControllerRef = True
+                        }
+                    }
+                }
+                protectionv1beta1.Usage{
+                    metadata = {
+                        name = "caas-gcp-argocd-gke-by-argocdapplicationset"
+                        labels = {
+                            "crossplane.io/composite" = "caas-gcp-argocd"
+                        }
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "usageGKEByArgocdApplicationSet"
+                        }
+                    }
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "gcp.platform.upbound.io/v1alpha1"
+                            kind = "GKE"
+                            resourceSelector.matchControllerRef = True
+                        }
+                        by = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "Object"
+                            resourceSelector.matchControllerRef = True
                         }
                     }
                 }
             ]
             observedResources: [
-                gcpv1alpha1.XGKE{
+                platformgcpv1alpha1.Network{
                     metadata = {
-                        name = "caas-gcp-argocd-xgke"
+                        name = "caas-gcp-argocd-network"
+                        namespace = "default"
                         annotations = {
-                            "crossplane.io/composition-resource-name" = "XGKE"
+                            "crossplane.io/composition-resource-name" = "Network"
                         }
                     }
-                    spec = {
-                        parameters = {
-                            id = "caas-gcp-argocd"
-                            region = "us-central1"
-                            version = "1.31"
-                            deletionPolicy = "Delete"
-                            providerConfigName = "default"
-                            nodes = {
-                                count = 3
-                                instanceType = "n1-standard-1"
+                    spec.parameters = {
+                        id = "caas-gcp-argocd"
+                        region = "us-central1"
+                    }
+                    status = {
+                        conditions = [
+                            {
+                                type: "Ready"
+                                status: "True"
+                                reason: "Available"
+                                lastTransitionTime: "2024-01-01T00:00:00Z"
                             }
+                        ]
+                    }
+                }
+                platformgcpv1alpha1.GKE{
+                    metadata = {
+                        name = "caas-gcp-argocd-gke"
+                        namespace = "default"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "GKE"
+                        }
+                    }
+                    spec.parameters = {
+                        id = "caas-gcp-argocd"
+                        region = "us-central1"
+                        nodes = {
+                            count = 3
+                            instanceType = "n1-standard-4"
                         }
                     }
                     status = {
@@ -236,9 +312,42 @@ _items = [
                         ]
                     }
                 }
+                observev1alpha1.Oss{
+                    metadata = {
+                        name = "caas-gcp-argocd-oss"
+                        namespace = "default"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "Oss"
+                        }
+                    }
+                    spec.parameters.id = "caas-gcp-argocd"
+                }
+                helmmv1beta1.Release{
+                    metadata = {
+                        name = "caas-gcp-argocd-argocd"
+                        namespace = "default"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "argocdRelease"
+                        }
+                    }
+                    spec.forProvider.chart.name = "argo-cd"
+                }
+                kubernetesmv1alpha1.Object{
+                    metadata = {
+                        name = "caas-gcp-argocd-applicationset"
+                        namespace = "default"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "argocdApplicationSet"
+                        }
+                    }
+                    spec.forProvider.manifest = {
+                        apiVersion = "argoproj.io/v1alpha1"
+                        kind = "ApplicationSet"
+                    }
+                }
             ]
             compositionPath: "apis/composition.yaml"
-            xrPath: "examples/argocd/gcp-cluster-xr.yaml"
+            xrPath: "examples/argocd/gcp-cluster.yaml"
             xrdPath: "apis/definition.yaml"
             timeoutSeconds: 60
             validate: False

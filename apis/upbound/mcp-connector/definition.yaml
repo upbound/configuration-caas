@@ -1,15 +1,15 @@
-apiVersion: apiextensions.crossplane.io/v1
+apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
-  name: xconnectors.mcp.caas.upbound.io
+  name: connectors.mcp.caas.upbound.io
 spec:
   group: mcp.caas.upbound.io
   names:
-    kind: XConnector
-    plural: xconnectors
-  claimNames:
+    categories:
+      - crossplane
     kind: Connector
     plural: connectors
+  scope: Namespaced
   versions:
     - name: v1alpha1
       served: true
@@ -26,14 +26,19 @@ spec:
                   description: Connector configuration parameters.
                   properties:
                     deletionPolicy:
-                      description: When the Composition is deleted, delete the Upbound resources. Defaults to Delete
+                      description: >-
+                        Uninstall mcp-connector when the Connector is deleted (Delete), or
+                        leave it installed (Orphan). Defaults to Delete.
                       enum:
                         - Delete
                         - Orphan
                       type: string
                       default: Delete
                     providerConfigName:
-                      description: Crossplane ProviderConfig to use for provisioning this resources
+                      description: >-
+                        Name of the helm.m.crossplane.io ProviderConfig in the Connector's
+                        namespace that reaches the cluster to connect (a caas Cluster's
+                        status.providerConfigName, which is its id).
                       type: string
                       default: default
                     version:
@@ -48,15 +53,14 @@ spec:
                       description: ControlPlaneName is the name of the mcp controlplane to connect a spoke cluster.
                     tokenSecretRef:
                       type: object
-                      description: Reference to the secret containing the MCP robot token (from XControlPlane's writeConnectionSecretToRef)
+                      description: >-
+                        Reference to the Secret with the MCP robot token (key token), e.g.
+                        the XControlPlane's connection secret. It must be in the
+                        Connector's namespace.
                       properties:
                         name:
                           type: string
                           description: Name of the secret containing the token
-                        namespace:
-                          type: string
-                          description: Namespace of the secret
-                          default: upbound-system
                       required:
                         - name
                   required:

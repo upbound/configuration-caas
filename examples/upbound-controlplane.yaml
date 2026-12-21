@@ -9,6 +9,8 @@ spec:
     groupName: test-group
     configuration: caas-test
     robotPermission: owner
+  # Holds kubeconfig and token. A Connector reads the token from its own
+  # namespace, so write the secret there.
   writeConnectionSecretToRef:
     name: caas-kubeconfig
-    namespace: upbound-system
+    namespace: default

@@ -4,6 +4,7 @@ import models.io.upbound.iam.v1alpha1 as iamv1alpha1
 import models.io.upbound.v1alpha1 as upboundv1alpha1
 import models.io.crossplane.kubernetes.v1alpha2 as kubernetesv1alpha2
 import models.io.crossplane.kubernetes.v1alpha1 as kubernetesv1alpha1
+import models.io.crossplane.protection.v1beta1 as protectionv1beta1
 
 _items = [
     metav1alpha1.CompositionTest {
@@ -24,7 +25,29 @@ _items = [
                         }
                         writeConnectionSecretToRef = {
                             name = "caas-kubeconfig"
-                            namespace = "upbound-system"
+                            namespace = "default"
+                        }
+                    }
+                }
+                # Keeps the group kubeconfig Secret until its ProviderConfig is gone.
+                protectionv1beta1.ClusterUsage{
+                    metadata = {
+                        name = "test-group-group-kubeconfig"
+                        annotations = {
+                            "crossplane.io/composition-resource-name" = "envGroupUsage"
+                        }
+                    }
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "kubernetes.crossplane.io/v1alpha2"
+                            kind = "Object"
+                            resourceRef.name = "test-group-group-kubeconfig"
+                        }
+                        by = {
+                            apiVersion = "kubernetes.crossplane.io/v1alpha1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = "test-group-group"
                         }
                     }
                 }

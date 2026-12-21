@@ -4,21 +4,28 @@ metadata:
   name: caas-azure-argocd
   namespace: default
 spec:
-  compositeDeletePolicy: Foreground
   parameters:
     cloud: azure
     id: caas-azure-argocd
     region: westus
-    version: "1.28"
+    version: "1.34"
+    deletionPolicy: Delete
+    # Name of the azure.m.upbound.io ProviderConfig in the Cluster's namespace.
+    providerConfigName: default
     nodes:
-      count: 1
+      count: 3
       instanceType: Standard_B2s
     gitops:
       operator: argocd
       git:
-        url: https://github.com/upbound/configuration-caas.git
-        path: configuration/infrastructure.yaml
+        # File read by the ApplicationSet's git files generator.
+        url: https://github.com/upbound/configuration-gitops-argocd.git
+        path: tests/fixtures/argo-sync/components.yaml
         ref:
-          name: HEAD
-  writeConnectionSecretToRef:
-    name: caas-azure-argocd-kubeconfig
+          name: main
+      ingressUrl: argocd.example.com
+    operators:
+      prometheus:
+        version: "67.4.0"
+      argocd:
+        version: "7.7.7"

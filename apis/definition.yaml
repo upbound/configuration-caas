@@ -1,25 +1,22 @@
-apiVersion: apiextensions.crossplane.io/v1
+apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
-  name: xclusters.caas.upbound.io
+  name: clusters.caas.upbound.io
 spec:
-  defaultCompositeDeletePolicy: Foreground
   group: caas.upbound.io
   names:
-    kind: XCluster
-    plural: xclusters
-  claimNames:
+    categories:
+      - crossplane
     kind: Cluster
     plural: clusters
-  connectionSecretKeys:
-    - kubeconfig
+  scope: Namespaced
   versions:
     - name: v1alpha1
       additionalPrinterColumns:
         - jsonPath: .spec.parameters.cloud
           name: CLOUD
           type: string
-        - jsonPath: .spec.compositionRevisionRef.name
+        - jsonPath: .spec.crossplane.compositionRevisionRef.name
           name: COMPOSITION REVISION
           type: string
       served: true
@@ -65,19 +62,27 @@ spec:
                         - basic
                       default: basic
                     deletionPolicy:
-                      description: Delete the external resources when the Claim/XR is deleted. Defaults to Delete
+                      description: >-
+                        Delete the external resources when the Cluster is deleted, or
+                        Orphan them. Defaults to Delete. Orphan sets the composed
+                        resources' managementPolicies to everything but Delete.
                       enum:
                         - Delete
                         - Orphan
                       type: string
                       default: Delete
                     providerConfigName:
-                      description: Crossplane ProviderConfig to use for provisioning this resources
+                      description: >-
+                        Name of the cloud provider's ProviderConfig (aws.m.upbound.io,
+                        azure.m.upbound.io or gcp.m.upbound.io) in the Cluster's namespace.
                       type: string
                       default: default
                     version:
                       type: string
-                      description: Kubernetes version of the Cluster
+                      description: >-
+                        Kubernetes version of the Cluster. The cluster configurations
+                        accept 1.31 to 1.35 on EKS, 1.32 to 1.35 on AKS and latest or
+                        1.32 to 1.35 on GKE; their default applies when unset.
                     nodes:
                       type: object
                       description: Cluster node configuration parameters.
@@ -214,3 +219,16 @@ spec:
                   type: array
                   items:
                     type: string
+                providerConfigName:
+                  type: string
+                  description: >-
+                    Name of the helm.m.crossplane.io and kubernetes.m.crossplane.io
+                    ProviderConfigs (in the Cluster's namespace) that reach the cluster.
+                kubeconfigSecretRef:
+                  type: object
+                  description: The Secret in the Cluster's namespace that holds the cluster's kubeconfig.
+                  properties:
+                    name:
+                      type: string
+                    key:
+                      type: string

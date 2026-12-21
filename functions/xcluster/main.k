@@ -1,624 +1,323 @@
-import models.io.upbound.platform.aws.v1alpha1 as platformawsv1alpha1
+import models.io.upbound.platform.aws.v1alpha1 as awsv1alpha1
 import models.io.upbound.platform.azure.v1alpha1 as azurev1alpha1
 import models.io.upbound.platform.gcp.v1alpha1 as gcpv1alpha1
 import models.io.upbound.platform.observe.v1alpha1 as observev1alpha1
-import models.io.crossplane.apiextensions.v1alpha1 as apiextensionsv1alpha1
 import models.io.upbound.platform.gitops.v1alpha1 as gitopsv1alpha1
+import argocd
 
 oxr = option("params").oxr
 _ocds = option("params").ocds
+_dxr = option("params").dxr
 
-_metadata = lambda name: str -> any {
-    { annotations = { "krm.kcl.dev/composition-resource-name" = name }}
-}
-
-# Helper functions to check if resources are ready
-_eksReadyCondition = [condition for condition in (_ocds?["XEKS"]?.Resource?.status?.conditions or []) if condition.type == "Ready" and condition.status == "True"]
-_isEksReady = len(_eksReadyCondition) > 0
-
-_aksReadyCondition = [condition for condition in (_ocds?["XAKS"]?.Resource?.status?.conditions or []) if condition.type == "Ready" and condition.status == "True"]
-_isAksReady = len(_aksReadyCondition) > 0
-
-_gkeReadyCondition = [condition for condition in (_ocds?["XGKE"]?.Resource?.status?.conditions or []) if condition.type == "Ready" and condition.status == "True"]
-_isGkeReady = len(_gkeReadyCondition) > 0
-
-_lbControllerReadyCondition = [condition for condition in (_ocds?["XAWSLBController"]?.Resource?.status?.conditions or []) if condition.type == "Ready" and condition.status == "True"]
-_isLbControllerReady = len(_lbControllerReadyCondition) > 0
+params = oxr.spec.parameters
 
 # Extract parameters from XR
-cloud = oxr.spec.parameters.cloud
-id = oxr.spec.parameters.id
-region = oxr.spec.parameters.region
-deletionPolicy = oxr.spec.parameters.deletionPolicy
-providerConfigName = oxr.spec.parameters.providerConfigName
-version = oxr.spec.parameters.version
-nodeCount = oxr.spec.parameters.nodes.count
-instanceType = oxr.spec.parameters.nodes.instanceType
-iamRoleArn = oxr.spec?.parameters?.iam?.roleArn
-iamUserArn = oxr.spec?.parameters?.iam?.userArn
-iamPrincipalArn = iamRoleArn if iamRoleArn else iamUserArn
-gitopsOperator = oxr.spec.parameters.gitops.operator
-gitopsGit = oxr.spec.parameters.gitops.git
-gitopsIngressUrl = oxr.spec?.parameters?.gitops?.ingressUrl
-gitopsOidcConfig = oxr.spec?.parameters?.gitops?.oidcConfig
-prometheusVersion = oxr.spec.parameters.operators.prometheus.version
-fluxVersion = oxr.spec?.parameters?.operators?.flux?.version
-fluxSyncVersion = oxr.spec?.parameters?.operators?.fluxSync?.version
-argocdVersion = oxr.spec?.parameters?.operators?.argocd?.version
-uid = oxr.metadata.uid
-connectionSecretNamespace = oxr.spec?.writeConnectionSecretToRef?.namespace or "upbound-system"
+cloud = params.cloud
+id = params.id
+region = params.region
+deletionPolicy = params.deletionPolicy or "Delete"
+providerConfigName = params.providerConfigName or "default"
+version = params.version
+nodeCount = params.nodes.count
+instanceType = params.nodes.instanceType
+iamPrincipalArn = params?.iam?.roleArn or params?.iam?.userArn
+gitopsOperator = params.gitops.operator
+gitopsGit = params.gitops.git
+prometheusVersion = params?.operators?.prometheus?.version
+fluxVersion = params?.operators?.flux?.version
+fluxSyncVersion = params?.operators?.fluxSync?.version
+argocdVersion = params?.operators?.argocd?.version or "5.51.1"
+
+# Namespaced managed resources have no deletionPolicy: Orphan drops Delete.
+managementPolicies = ["Create", "Observe", "Update", "LateInitialize"] if deletionPolicy == "Orphan" else ["*"]
+
+# Crossplane labels every composed resource with the root XR's name; the AWS
+# Load Balancer Controller finds the EKS cluster by it.
+rootName = oxr.metadata?.labels?["crossplane.io/composite"] or oxr.metadata.name
+
+_metadata = lambda resourceName: str, suffix: str -> any {
+    {
+        name = "{}-{}".format(id, suffix)
+        annotations = {"krm.kcl.dev/composition-resource-name" = resourceName}
+    }
+}
+
+_isReady = lambda resourceName: str -> bool {
+    len([c for c in (_ocds?[resourceName]?.Resource?.status?.conditions or []) if c.type == "Ready" and c.status == "True"]) > 0
+}
+
+_exists = lambda resourceName: str -> bool {
+    resourceName in _ocds
+}
+
+_clusterTypes = {
+    "aws": {resourceName = "EKS", apiVersion = "aws.platform.upbound.io/v1alpha1", kind = "EKS"}
+    "azure": {resourceName = "AKS", apiVersion = "azure.platform.upbound.io/v1alpha1", kind = "AKS"}
+    "gcp": {resourceName = "GKE", apiVersion = "gcp.platform.upbound.io/v1alpha1", kind = "GKE"}
+}
+_clusterResourceName = _clusterTypes[cloud].resourceName
+
+# Kinds of the composed resources, by composition-resource-name, for Usages.
+_types = {
+    "Network": {apiVersion = "{}.platform.upbound.io/v1alpha1".format(cloud), kind = "Network"}
+    "EKS": _clusterTypes.aws
+    "AKS": _clusterTypes.azure
+    "GKE": _clusterTypes.gcp
+    "AWSLBController": {apiVersion = "aws.platform.upbound.io/v1alpha1", kind = "AWSLBController"}
+    "Oss": {apiVersion = "observe.platform.upbound.io/v1alpha1", kind = "Oss"}
+    "Flux": {apiVersion = "gitops.platform.upbound.io/v1alpha1", kind = "Flux"}
+    "argocdRelease": {apiVersion = "helm.m.crossplane.io/v1beta1", kind = "Release"}
+    "argocdApplicationSet": {apiVersion = "kubernetes.m.crossplane.io/v1alpha1", kind = "Object"}
+}
+
+# Keeps `used` until `user` is gone. Emitted once both exist, so that the
+# selectors resolve; each of these kinds is composed at most once per Cluster.
+# The keys of and by are quoted: KCL resolves an unquoted key that matches a
+# name in scope to that name's value.
+_usage = lambda used: str, user: str -> any {
+    {
+        apiVersion = "protection.crossplane.io/v1beta1"
+        kind = "Usage"
+        metadata = {
+            name = "{}-{}-by-{}".format(id, used.lower(), user.lower())
+            annotations = {
+                "krm.kcl.dev/composition-resource-name" = "usage{}By{}{}".format(used, user[0].upper(), user[1:])
+                "krm.kcl.dev/ready" = "True"
+            }
+        }
+        spec = {
+            replayDeletion = True
+            "of" = {
+                apiVersion = _types[used].apiVersion
+                kind = _types[used].kind
+                resourceSelector.matchControllerRef = True
+            }
+            "by" = {
+                apiVersion = _types[user].apiVersion
+                kind = _types[user].kind
+                resourceSelector.matchControllerRef = True
+            }
+        }
+    }
+}
+
+# Two availability zones per AWS region for the subnets.
+_awsZones = {
+    "us-west-1": ["us-west-1b", "us-west-1c"]
+    "ap-northeast-1": ["ap-northeast-1a", "ap-northeast-1c"]
+}
+_zones = _awsZones[region] if region in _awsZones else ["{}a".format(region), "{}b".format(region)]
 
 _items = []
 
-# AWS Resources
+# Network and cluster
 if cloud == "aws":
     _items += [
-        platformawsv1alpha1.XNetwork{
-            metadata: _metadata("XNetworkAWS")
-            spec: {
-                parameters: {
-                    id: id
-                    region: region
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: providerConfigName
-                }
+        awsv1alpha1.Network{
+            metadata = _metadata("Network", "network")
+            spec.parameters = {
+                id = id
+                region = region
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+                subnets = [
+                    {availabilityZone = _zones[0], type = "public", cidrBlock = "192.168.0.0/18"}
+                    {availabilityZone = _zones[1], type = "public", cidrBlock = "192.168.64.0/18"}
+                    {availabilityZone = _zones[0], type = "private", cidrBlock = "192.168.128.0/18"}
+                    {availabilityZone = _zones[1], type = "private", cidrBlock = "192.168.192.0/18"}
+                ]
             }
         }
-        platformawsv1alpha1.XEKS{
-            metadata: _metadata("XEKS") | {
-                labels: {
-                    "xeks.aws.platform.upbound.io/cluster-id": id
-                    "platform.upbound.io/deletion-ordering": "enabled"
-                }
-                annotations: {
-                    "crossplane.io/external-name": id
+        awsv1alpha1.EKS{
+            metadata = _metadata("EKS", "eks") | {
+                labels = {
+                    # The AWS Load Balancer Controller's Usage selects its EKS by this label.
+                    "platform.upbound.io/deletion-ordering" = "enabled"
                 }
             }
-            spec: {
-                parameters: {
-                    id: id
-                    region: region
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: providerConfigName
-                    version: version
-                    accessConfig: {
-                        authenticationMode: "API_AND_CONFIG_MAP"
-                        bootstrapClusterCreatorAdminPermissions: True
-                    }
-                    nodes: {
-                        count: nodeCount
-                        instanceType: instanceType
-                    }
-                    **({iam: {principalArn: iamPrincipalArn}} if iamPrincipalArn else {})
+            spec.parameters = {
+                id = id
+                region = region
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+                if version:
+                    version = version
+                accessConfig = {
+                    authenticationMode = "API_AND_CONFIG_MAP"
+                    bootstrapClusterCreatorAdminPermissions = True
                 }
-                writeConnectionSecretToRef: {
-                    name: "{}-eks".format(id)
-                    namespace: connectionSecretNamespace
+                nodes = {
+                    count = nodeCount
+                    instanceType = instanceType
                 }
-            }
-        }
-        apiextensionsv1alpha1.Usage{
-            metadata: _metadata("usageXEksByXOss")
-            spec: {
-                of: {
-                    apiVersion: "aws.platform.upbound.io/v1alpha1"
-                    kind: "XEKS"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-                by: {
-                    apiVersion: "observe.platform.upbound.io/v1alpha1"
-                    kind: "XOss"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
+                if iamPrincipalArn:
+                    iam.principalArn = iamPrincipalArn
             }
         }
     ]
-
-# Azure Resources
-if cloud == "azure":
-    _items += [
-        azurev1alpha1.XNetwork{
-            metadata: _metadata("XNetworkAZURE")
-            spec: {
-                parameters: {
-                    id: id
-                    region: region
-                    addressRange: "10.1.0.0/16"
-                    generalSubnetRange: "10.1.1.0/24"
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: providerConfigName
-                }
-            }
-        }
-        azurev1alpha1.XAKS{
-            metadata: _metadata("XAKS") | {
-                labels: {
-                    "xaks.azure.platform.upbound.io/cluster-id": id
-                }
-            }
-            spec: {
-                parameters: {
-                    id: id
-                    region: region
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: providerConfigName
-                    version: version
-                    nodes: {
-                        count: nodeCount
-                        instanceType: instanceType
-                    }
-                }
-                writeConnectionSecretToRef: {
-                    name: "{}-aks".format(id)
-                    namespace: connectionSecretNamespace
-                }
-            }
-        }
-        apiextensionsv1alpha1.Usage{
-            metadata: _metadata("usageXAksByXOss")
-            spec: {
-                of: {
-                    apiVersion: "azure.platform.upbound.io/v1alpha1"
-                    kind: "XAKS"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-                by: {
-                    apiVersion: "observe.platform.upbound.io/v1alpha1"
-                    kind: "XOss"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-            }
-        }
-    ]
-
-# GCP Resources
-if cloud == "gcp":
-    _items += [
-        gcpv1alpha1.XNetwork{
-            metadata: _metadata("XNetworkGCP")
-            spec: {
-                parameters: {
-                    id: id
-                    region: region
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: providerConfigName
-                }
-            }
-        }
-        gcpv1alpha1.XGKE{
-            metadata: _metadata("XGKE") | {
-                labels: {
-                    "xgke.gcp.platform.upbound.io/cluster-id": id
-                }
-                annotations: {
-                    "crossplane.io/external-name": id
-                }
-            }
-            spec: {
-                parameters: {
-                    id: id
-                    region: region
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: providerConfigName
-                    version: version
-                    nodes: {
-                        count: nodeCount
-                        instanceType: instanceType
-                    }
-                }
-                writeConnectionSecretToRef: {
-                    name: "{}-gke".format(id)
-                    namespace: connectionSecretNamespace
-                }
-            }
-        }
-        apiextensionsv1alpha1.Usage{
-            metadata: _metadata("usageXGkeByXOss")
-            spec: {
-                of: {
-                    apiVersion: "gcp.platform.upbound.io/v1alpha1"
-                    kind: "XGKE"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-                by: {
-                    apiVersion: "observe.platform.upbound.io/v1alpha1"
-                    kind: "XOss"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-            }
-        }
-    ]
-
-# Map cloud provider to cluster resource name
-_clusterResourceNames = {
-    "aws": "XEKS"
-    "azure": "XAKS"
-    "gcp": "XGKE"
-}
-_clusterResourceName = _clusterResourceNames[cloud]
-
-# Check if dependent resources already exist (safety checks to prevent uninstalling)
-_lbControllerExists = "XAWSLBController" in _ocds
-_ossExists = "XOss" in _ocds
-_fluxExists = "XFlux" in _ocds
-_argoExists = "XArgo" in _ocds
-
-# Get VPC ID from observed XNetwork status (needed for AWS LB Controller)
-_observedVpcId = _ocds?["XNetworkAWS"]?.Resource?.status?.vpcId
-
-# For AWS: create XAWSLBController when XEKS is ready (to avoid webhook conflicts with Flux/OSS)
-# Also create if it already exists to prevent uninstalling
-if cloud == "aws" and (_isEksReady or _lbControllerExists):
-    _items += [
-        platformawsv1alpha1.XAWSLBController{
-            metadata: _metadata("XAWSLBController") | {
-                labels: {
-                    "platform.upbound.io/deletion-ordering": "enabled"
-                }
-            }
-            spec: {
-                parameters: {
-                    providerConfigName: providerConfigName
-                    deletionPolicy: deletionPolicy
-                    helm: {
-                        providerConfigName: id
-                    }
-                    region: region
-                    clusterNameSelector: {
-                        matchLabels: {
-                            "crossplane.io/composite": id
-                        }
-                    }
-                    # Pass VPC ID if available to avoid EC2 metadata discovery
-                    if _observedVpcId:
-                        vpcId = _observedVpcId
-                }
-            }
-        }
-    ]
-
-    # Usage resources for XAWSLBController
-    _items += [
-        apiextensionsv1alpha1.Usage{
-            metadata: _metadata("usageXEksByXAWSLBController")
-            spec: {
-                of: {
-                    apiVersion: "aws.platform.upbound.io/v1alpha1"
-                    kind: "XEKS"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-                by: {
-                    apiVersion: "aws.platform.upbound.io/v1alpha1"
-                    kind: "XAWSLBController"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-            }
-        }
-        # Ensure XOss is deleted before XAWSLBController (if XOss exists)
-        apiextensionsv1alpha1.Usage{
-            metadata: _metadata("usageXAWSLBControllerByXOss") | {
-                annotations: {
-                    "krm.kcl.dev/ready": "True"
-                }
-            }
-            spec: {
-                replayDeletion: True
-                of: {
-                    apiVersion: "aws.platform.upbound.io/v1alpha1"
-                    kind: "XAWSLBController"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-                by: {
-                    apiVersion: "observe.platform.upbound.io/v1alpha1"
-                    kind: "XOss"
-                    resourceSelector: {
-                        matchControllerRef: True
-                    }
-                }
-            }
-        }
-    ]
-
-# Determine readiness check for creating XOss and GitOps resources
-# For AWS: wait for LB Controller to be ready (to avoid webhook conflicts)
-# For Azure/GCP: wait for cluster to be ready
-_readyForHelm = False
-if cloud == "aws":
-    _readyForHelm = _isLbControllerReady
 elif cloud == "azure":
-    _readyForHelm = _isAksReady
+    _items += [
+        azurev1alpha1.Network{
+            metadata = _metadata("Network", "network")
+            spec.parameters = {
+                id = id
+                region = region
+                addressRange = "10.1.0.0/16"
+                generalSubnetRange = "10.1.1.0/24"
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+            }
+        }
+        azurev1alpha1.AKS{
+            metadata = _metadata("AKS", "aks")
+            spec.parameters = {
+                id = id
+                region = region
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+                if version:
+                    version = version
+                nodes = {
+                    count = nodeCount
+                    instanceType = instanceType
+                }
+            }
+        }
+    ]
 elif cloud == "gcp":
-    _readyForHelm = _isGkeReady
-
-# Observability (created after prerequisites are ready, or if it already exists)
-# For AWS: waits for XAWSLBController to avoid webhook conflicts
-# For Azure/GCP: waits for cluster to be ready
-if _readyForHelm or _ossExists:
     _items += [
-        observev1alpha1.XOss{
-            metadata: _metadata("XOss")
-            spec: {
-                parameters: {
-                    deletionPolicy: deletionPolicy
-                    id: id
-                    operators: {
-                        prometheus: {
-                            version: prometheusVersion
-                        }
-                    }
+        gcpv1alpha1.Network{
+            metadata = _metadata("Network", "network")
+            spec.parameters = {
+                id = id
+                region = region
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+            }
+        }
+        gcpv1alpha1.GKE{
+            metadata = _metadata("GKE", "gke")
+            spec.parameters = {
+                id = id
+                region = region
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+                if version:
+                    version = version
+                nodes = {
+                    count = nodeCount
+                    instanceType = instanceType
                 }
             }
         }
     ]
 
-# Flux GitOps (created after prerequisites are ready, or if it already exists)
-# For AWS: waits for XAWSLBController to avoid webhook conflicts
-# For Azure/GCP: waits for cluster to be ready
-if gitopsOperator == "flux" and (_readyForHelm or _fluxExists):
+# AWS: the Load Balancer Controller goes in once EKS is ready, before the other
+# charts (its webhook would otherwise reject their Services). Kept once it exists.
+_observedVpcId = _ocds?["Network"]?.Resource?.status?.vpcId
+if cloud == "aws" and (_isReady("EKS") or _exists("AWSLBController")):
     _items += [
-        gitopsv1alpha1.XFlux{
-            metadata: _metadata("XFlux")
-            spec: {
-                parameters: {
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: id
-                    operators: {
-                        flux: {
-                            version: fluxVersion
-                        }
-                        fluxSync: {
-                            version: fluxSyncVersion
-                        }
-                    }
-                    source: {
-                        git: gitopsGit
-                    }
+        awsv1alpha1.AWSLBController{
+            metadata = _metadata("AWSLBController", "lb-controller")
+            spec.parameters = {
+                managementPolicies = managementPolicies
+                providerConfigName = providerConfigName
+                region = region
+                helm.providerConfigName = id
+                clusterNameSelector.matchLabels = {
+                    "crossplane.io/composite" = rootName
+                }
+                # Spares the controller the EC2 metadata lookup.
+                if _observedVpcId:
+                    vpcId = _observedVpcId
+            }
+        }
+    ]
+
+# The other charts wait for the Load Balancer Controller on AWS and for the
+# cluster elsewhere. Each is kept once it exists.
+_readyForHelm = _isReady("AWSLBController") if cloud == "aws" else _isReady(_clusterResourceName)
+
+if _readyForHelm or _exists("Oss"):
+    _items += [
+        observev1alpha1.Oss{
+            metadata = _metadata("Oss", "oss")
+            spec.parameters = {
+                id = id
+                managementPolicies = managementPolicies
+                if prometheusVersion:
+                    operators.prometheus.version = prometheusVersion
+            }
+        }
+    ]
+
+if gitopsOperator == "flux" and (_readyForHelm or _exists("Flux")):
+    _items += [
+        gitopsv1alpha1.Flux{
+            metadata = _metadata("Flux", "flux")
+            spec.parameters = {
+                managementPolicies = managementPolicies
+                providerConfigName = id
+                operators = {
+                    if fluxVersion:
+                        flux.version = fluxVersion
+                    if fluxSyncVersion:
+                        fluxSync.version = fluxSyncVersion
+                }
+                source.git = {
+                    url = gitopsGit.url
+                    ref = gitopsGit.ref
+                    if gitopsGit?.path:
+                        path = gitopsGit.path
+                    if gitopsGit?.interval:
+                        interval = gitopsGit.interval
+                    if gitopsGit?.timeout:
+                        timeout = gitopsGit.timeout
                 }
             }
         }
     ]
 
-    # Usage resources for Flux
-    if cloud == "aws":
-        _items += [
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXEksByXFlux")
-                spec: {
-                    of: {
-                        apiVersion: "aws.platform.upbound.io/v1alpha1"
-                        kind: "XEKS"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XFlux"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-            # Ensure XFlux is deleted before XAWSLBController
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXAWSLBControllerByXFlux") | {
-                    annotations: {
-                        "krm.kcl.dev/ready": "True"
-                    }
-                }
-                spec: {
-                    replayDeletion: True
-                    of: {
-                        apiVersion: "aws.platform.upbound.io/v1alpha1"
-                        kind: "XAWSLBController"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XFlux"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-        ]
-    elif cloud == "azure":
-        _items += [
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXAksByXFlux")
-                spec: {
-                    of: {
-                        apiVersion: "azure.platform.upbound.io/v1alpha1"
-                        kind: "XAKS"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XFlux"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-        ]
-    elif cloud == "gcp":
-        _items += [
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXGkeByXFlux")
-                spec: {
-                    of: {
-                        apiVersion: "gcp.platform.upbound.io/v1alpha1"
-                        kind: "XGKE"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XFlux"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-        ]
+if gitopsOperator == "argocd" and (_readyForHelm or _exists("argocdRelease")):
+    _items += argocd.resources(argocd.ArgoCDInput{
+        providerConfigName = id
+        managementPolicies = managementPolicies
+        version = argocdVersion
+        # redis-ha runs 3 replicas with hard pod anti-affinity.
+        highAvailability = nodeCount >= 3
+        gitUrl = gitopsGit.url
+        gitRefName = gitopsGit.ref.name
+        gitPath = gitopsGit?.path
+        ingressUrl = params?.gitops?.ingressUrl
+        oidcConfig = params?.gitops?.oidcConfig
+    })
 
-# ArgoCD GitOps (created after prerequisites are ready, or if it already exists)
-# For AWS: waits for XAWSLBController to avoid webhook conflicts
-# For Azure/GCP: waits for cluster to be ready
-if gitopsOperator == "argocd" and (_readyForHelm or _argoExists):
-    _items += [
-        gitopsv1alpha1.XArgo{
-            metadata: _metadata("XArgo")
-            spec: {
-                parameters: {
-                    deletionPolicy: deletionPolicy
-                    providerConfigName: id
-                    operators: {
-                        argocd: {
-                            version: argocdVersion
-                        }
-                    }
-                    source: {
-                        git: {
-                            url: gitopsGit.url
-                            **({path: gitopsGit.path} if gitopsGit?.path else {})
-                            **({ref: gitopsGit.ref} if gitopsGit?.ref else {})
-                        }
-                    }
-                    **({ingressUrl: gitopsIngressUrl} if gitopsIngressUrl else {})
-                    **({oidcConfig: gitopsOidcConfig} if gitopsOidcConfig else {})
-                }
-            }
+# Teardown order: in-cluster components, then (AWS) the Load Balancer
+# Controller, which removes the load balancers it made, then the cluster, then
+# its network.
+_inCluster = ["Oss", "Flux", "argocdRelease", "argocdApplicationSet"]
+_usages = [["Network", _clusterResourceName]]
+_usages += [[_clusterResourceName, c] for c in _inCluster + ["AWSLBController"]]
+_usages += [["AWSLBController", c] for c in _inCluster]
+_items += [_usage(u[0], u[1]) for u in _usages if _exists(u[0]) and _exists(u[1])]
+
+_kubeconfigSecretNames = {
+    "aws": "{}-ekscluster".format(id)
+    "azure": "{}-aks-akscluster".format(id)
+    "gcp": "{}-gkecluster".format(id)
+}
+_subnetIds = _ocds?["Network"]?.Resource?.status?.subnetIds
+
+_dxr = _dxr | {
+    status = {
+        providerConfigName = id
+        kubeconfigSecretRef = {
+            name = _kubeconfigSecretNames[cloud]
+            key = "kubeconfig"
         }
-    ]
-
-    # Usage resources for ArgoCD
-    if cloud == "aws":
-        _items += [
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXEksByXArgo")
-                spec: {
-                    of: {
-                        apiVersion: "aws.platform.upbound.io/v1alpha1"
-                        kind: "XEKS"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XArgo"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-            # Ensure XArgo is deleted before XAWSLBController
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXAWSLBControllerByXArgo") | {
-                    annotations: {
-                        "krm.kcl.dev/ready": "True"
-                    }
-                }
-                spec: {
-                    replayDeletion: True
-                    of: {
-                        apiVersion: "aws.platform.upbound.io/v1alpha1"
-                        kind: "XAWSLBController"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XArgo"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-        ]
-    elif cloud == "azure":
-        _items += [
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXAksByXArgo")
-                spec: {
-                    of: {
-                        apiVersion: "azure.platform.upbound.io/v1alpha1"
-                        kind: "XAKS"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XArgo"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-        ]
-    elif cloud == "gcp":
-        _items += [
-            apiextensionsv1alpha1.Usage{
-                metadata: _metadata("usageXGkeByXArgo")
-                spec: {
-                    of: {
-                        apiVersion: "gcp.platform.upbound.io/v1alpha1"
-                        kind: "XGKE"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                    by: {
-                        apiVersion: "gitops.platform.upbound.io/v1alpha1"
-                        kind: "XArgo"
-                        resourceSelector: {
-                            matchControllerRef: True
-                        }
-                    }
-                }
-            }
-        ]
-
-# Connection details for kubeconfig
-_items += [{
-    apiVersion: "meta.krm.kcl.dev/v1alpha1"
-    kind: "CompositeConnectionDetails"
-    data: {
-        kubeconfig: _ocds?.XEKS?.ConnectionDetails?.kubeconfig or _ocds?.XAKS?.ConnectionDetails?.kubeconfig or _ocds?.XGKE?.ConnectionDetails?.kubeconfig
+        if _subnetIds:
+            subnetIds = _subnetIds
     }
-}]
+}
 
-items = _items
+items = _items + [_dxr]

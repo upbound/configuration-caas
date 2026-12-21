@@ -5,7 +5,7 @@ import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 import models.io.crossplane.pkg.v1 as pkgv1
 
 # An MCP, an AKS cluster and the Connector that connects the cluster to the
-# MCP. Also the e2e test of the Azure Cluster.
+# MCP. Also the e2e test of the Azure Cluster and of XControlPlane.
 _items = [
     metav1alpha1.E2ETest{
         metadata.name: "e2etest-xconnector"
@@ -126,6 +126,8 @@ _items = [
                 }
             ]
             skipDelete: False
+            # Installing the AWS, Azure and GCP provider families takes over 10 minutes.
+            setupTimeoutSeconds: 1800
             timeoutSeconds: 5400
         }
     }

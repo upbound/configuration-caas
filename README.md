@@ -217,8 +217,7 @@ up test run tests/test-xcluster-aws-flux
 # Run end-to-end tests (requires cloud credentials)
 up test run tests/e2etest-xcluster-aws --e2e
 up test run tests/e2etest-xcluster-gcp --e2e
-up test run tests/e2etest-xcontrolplane --e2e
-up test run tests/e2etest-xconnector --e2e  # also covers the Azure Cluster
+up test run tests/e2etest-xconnector --e2e  # XControlPlane, Azure Cluster and Connector
 ```
 
 ### Building and Publishing

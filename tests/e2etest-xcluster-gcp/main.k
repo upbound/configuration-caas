@@ -67,6 +67,8 @@ _items = [
                 }
             ]
             skipDelete: False
+            # Installing the AWS, Azure and GCP provider families takes over 10 minutes.
+            setupTimeoutSeconds: 1800
             timeoutSeconds: 4500
         }
     }

@@ -112,12 +112,12 @@ _items = [
                 }
                 protectionv1beta1.Usage{
                     metadata = {
-                        name = "caas-gcp-flux-network-by-gke"
+                        name = "caas-gcp-flux-network-by-kubernetescluster"
                         labels = {
                             "crossplane.io/composite" = "caas-gcp-flux"
                         }
                         annotations = {
-                            "crossplane.io/composition-resource-name" = "usageNetworkByGKE"
+                            "crossplane.io/composition-resource-name" = "usageNetworkByKubernetesCluster"
                         }
                     }
                     spec = {
@@ -128,9 +128,9 @@ _items = [
                             resourceSelector.matchControllerRef = True
                         }
                         by = {
-                            apiVersion = "gcp.platform.upbound.io/v1alpha1"
-                            kind = "GKE"
-                            resourceSelector.matchControllerRef = True
+                            apiVersion = "container.gcp.m.upbound.io/v1beta1"
+                            kind = "Cluster"
+                            resourceSelector.matchLabels = {"crossplane.io/composite" = "caas-gcp-flux"}
                         }
                     }
                 }

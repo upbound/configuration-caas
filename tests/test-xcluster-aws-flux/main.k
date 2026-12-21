@@ -146,12 +146,12 @@ _items = [
                 }
                 protectionv1beta1.Usage{
                     metadata = {
-                        name = "caas-aws-flux-network-by-eks"
+                        name = "caas-aws-flux-network-by-kubernetescluster"
                         labels = {
                             "crossplane.io/composite" = "caas-aws-flux"
                         }
                         annotations = {
-                            "crossplane.io/composition-resource-name" = "usageNetworkByEKS"
+                            "crossplane.io/composition-resource-name" = "usageNetworkByKubernetesCluster"
                         }
                     }
                     spec = {
@@ -162,9 +162,9 @@ _items = [
                             resourceSelector.matchControllerRef = True
                         }
                         by = {
-                            apiVersion = "aws.platform.upbound.io/v1alpha1"
-                            kind = "EKS"
-                            resourceSelector.matchControllerRef = True
+                            apiVersion = "eks.aws.m.upbound.io/v1beta1"
+                            kind = "Cluster"
+                            resourceSelector.matchLabels = {"crossplane.io/composite" = "caas-aws-flux"}
                         }
                     }
                 }

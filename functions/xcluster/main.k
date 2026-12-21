@@ -57,6 +57,13 @@ _clusterTypes = {
 }
 _clusterResourceName = _clusterTypes[cloud].resourceName
 
+# The cloud's Kubernetes cluster managed resource, composed by EKS, AKS or GKE.
+_clusterManagedTypes = {
+    "aws": {apiVersion = "eks.aws.m.upbound.io/v1beta1", kind = "Cluster"}
+    "azure": {apiVersion = "containerservice.azure.m.upbound.io/v1beta1", kind = "KubernetesCluster"}
+    "gcp": {apiVersion = "container.gcp.m.upbound.io/v1beta1", kind = "Cluster"}
+}
+
 # Kinds of the composed resources, by composition-resource-name, for Usages.
 _types = {
     "Network": {apiVersion = "{}.platform.upbound.io/v1alpha1".format(cloud), kind = "Network"}
@@ -68,10 +75,16 @@ _types = {
     "Flux": {apiVersion = "gitops.platform.upbound.io/v1alpha1", kind = "Flux"}
     "argocdRelease": {apiVersion = "helm.m.crossplane.io/v1beta1", kind = "Release"}
     "argocdApplicationSet": {apiVersion = "kubernetes.m.crossplane.io/v1alpha1", kind = "Object"}
+    # Not composed by the Cluster itself: selected by the root's label.
+    "KubernetesCluster": _clusterManagedTypes[cloud] | {
+        selector.matchLabels = {"crossplane.io/composite" = rootName}
+    }
 }
 
 # Keeps `used` until `user` is gone. Emitted once both exist, so that the
 # selectors resolve; each of these kinds is composed at most once per Cluster.
+# An XR is gone as soon as it is deleted, before its composed resources: a
+# user that must outlive those is selected as a managed resource.
 # The keys of and by are quoted: KCL resolves an unquoted key that matches a
 # name in scope to that name's value.
 _usage = lambda used: str, user: str -> any {
@@ -95,7 +108,7 @@ _usage = lambda used: str, user: str -> any {
             "by" = {
                 apiVersion = _types[user].apiVersion
                 kind = _types[user].kind
-                resourceSelector.matchControllerRef = True
+                resourceSelector = _types[user]?.selector or {matchControllerRef = True}
             }
         }
     }
@@ -294,12 +307,13 @@ if gitopsOperator == "argocd" and (_readyForHelm or _exists("argocdRelease")):
 
 # Teardown order: in-cluster components, then (AWS) the Load Balancer
 # Controller, which removes the load balancers it made, then the cluster, then
-# its network.
+# its network: the network stays until the cloud's cluster is deleted.
 _inCluster = ["Oss", "Flux", "argocdRelease", "argocdApplicationSet"]
-_usages = [["Network", _clusterResourceName]]
-_usages += [[_clusterResourceName, c] for c in _inCluster + ["AWSLBController"]]
+_usages = [[_clusterResourceName, c] for c in _inCluster + ["AWSLBController"]]
 _usages += [["AWSLBController", c] for c in _inCluster]
 _items += [_usage(u[0], u[1]) for u in _usages if _exists(u[0]) and _exists(u[1])]
+if _exists("Network") and _exists(_clusterResourceName):
+    _items += [_usage("Network", "KubernetesCluster")]
 
 _kubeconfigSecretNames = {
     "aws": "{}-ekscluster".format(id)

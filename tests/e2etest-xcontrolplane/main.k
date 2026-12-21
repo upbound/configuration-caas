@@ -7,7 +7,10 @@ _items = [
     metav1alpha1.E2ETest{
         metadata.name: "e2etest-xcontrolplane"
         spec= {
-            crossplane.autoUpgrade.channel: "Rapid"
+            crossplane = {
+                version = "2.5.0-up.1"
+                autoUpgrade.channel = "None"
+            }
             defaultConditions: ["Ready"]
             manifests: [
                 mcpv1alpha1.XControlPlane{
@@ -51,7 +54,8 @@ _items = [
                         name = "upbound-token"
                         namespace = "upbound-system"
                     }
-                    stringData.token = file.read_env("UP_E2E_API_TOKEN")
+                    # The e2e workflow exports the robot token as UP_API_TOKEN.
+                    stringData.token = file.read_env("UP_API_TOKEN") or file.read_env("UP_E2E_API_TOKEN")
                 }
             ]
             skipDelete: False
